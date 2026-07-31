@@ -5,7 +5,7 @@
   ConfirmSignUpCommand,
   ResendConfirmationCodeCommand,
   GlobalSignOutCommand,
-} from '@aws-sdk/client-cognito-identity-provider';
+} from 'https://cdn.jsdelivr.net/npm/@aws-sdk/client-cognito-identity-provider@3.490.0/+esm';
 
 import { COGNITO_CONFIG, STORAGE_KEYS } from './config.js';
 
@@ -43,7 +43,7 @@ export function validatePassword(password) {
 export async function signUp(email, password) {
   const { valid, failed } = validatePassword(password);
   if (!valid) {
-    throw new Error(Password needs: \.);
+    throw new Error('Password needs: ' + failed.join(', ') + '.');
   }
 
   try {
@@ -106,10 +106,10 @@ export async function signIn(email, password) {
     );
 
     const { IdToken, AccessToken, RefreshToken } = result.AuthenticationResult;
-    localStorage.setItem(STORAGE_KEYS.idToken, IdToken);
-    localStorage.setItem(STORAGE_KEYS.accessToken, AccessToken);
-    localStorage.setItem(STORAGE_KEYS.refreshToken, RefreshToken);
-    localStorage.setItem(STORAGE_KEYS.username, email);
+    sessionStorage.setItem(STORAGE_KEYS.idToken, IdToken);
+    sessionStorage.setItem(STORAGE_KEYS.accessToken, AccessToken);
+    sessionStorage.setItem(STORAGE_KEYS.refreshToken, RefreshToken);
+    sessionStorage.setItem(STORAGE_KEYS.username, email);
 
     return { success: true };
   } catch (err) {
@@ -126,21 +126,29 @@ export async function signIn(email, password) {
 }
 
 export async function signOut() {
-  const accessToken = localStorage.getItem(STORAGE_KEYS.accessToken);
+  const accessToken = sessionStorage.getItem(STORAGE_KEYS.accessToken);
   if (accessToken) {
     try {
       await client.send(new GlobalSignOutCommand({ AccessToken: accessToken }));
     } catch {}
   }
-  Object.values(STORAGE_KEYS).forEach((key) => localStorage.removeItem(key));
+  Object.values(STORAGE_KEYS).forEach((key) => sessionStorage.removeItem(key));
 }
 
 export function isAuthenticated() {
-  return Boolean(localStorage.getItem(STORAGE_KEYS.idToken));
+  const token = sessionStorage.getItem(STORAGE_KEYS.idToken);
+  if (!token) return false;
+
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1]));
+    return payload.exp * 1000 > Date.now();
+  } catch {
+    return false;
+  }
 }
 
 export function getCurrentUsername() {
-  return localStorage.getItem(STORAGE_KEYS.username);
+  return sessionStorage.getItem(STORAGE_KEYS.username);
 }
 
 function setMessage(el, message) {
@@ -176,7 +184,7 @@ function wireLoginForm() {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     setMessage(errorEl, '');
-    setButtonBusy(submitBtn, true, 'Signing in\u2026', 'Sign in');
+    setButtonBusy(submitBtn, true, 'Signing in…', 'Sign in');
     try {
       await signIn(emailInput.value.trim(), passwordInput.value);
       window.location.href = 'dashboard.html';
@@ -186,7 +194,7 @@ function wireLoginForm() {
         return;
       }
       setMessage(errorEl, err.message);
-      setButtonBusy(submitBtn, false, 'Signing in\u2026', 'Sign in');
+      setButtonBusy(submitBtn, false, 'Signing in…', 'Sign in');
     }
   });
 }
@@ -240,7 +248,7 @@ function wireSignupForm() {
   form?.addEventListener('submit', async (event) => {
     event.preventDefault();
     setMessage(errorEl, '');
-    setButtonBusy(submitBtn, true, 'Creating account\u2026', 'Create account');
+    setButtonBusy(submitBtn, true, 'Creating account…', 'Create account');
     try {
       const email = emailInput.value.trim();
       await signUp(email, passwordInput.value);
@@ -249,21 +257,21 @@ function wireSignupForm() {
       setMessage(errorEl, err.message);
       if (err.code === 'USERNAME_EXISTS') goToVerifyStep(err.email);
     } finally {
-      setButtonBusy(submitBtn, false, 'Creating account\u2026', 'Create account');
+      setButtonBusy(submitBtn, false, 'Creating account…', 'Create account');
     }
   });
 
   otpForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
     setMessage(otpError, '');
-    setButtonBusy(otpSubmit, true, 'Verifying\u2026', 'Verify');
+    setButtonBusy(otpSubmit, true, 'Verifying…', 'Verify');
     try {
       const email = otpEmailLabel?.textContent || getPendingConfirmationEmail();
       await confirmSignUp(email, otpCodeInput.value.trim());
       window.location.href = 'login.html?confirmed=1';
     } catch (err) {
       setMessage(otpError, err.message);
-      setButtonBusy(otpSubmit, false, 'Verifying\u2026', 'Verify');
+      setButtonBusy(otpSubmit, false, 'Verifying…', 'Verify');
     }
   });
 
@@ -284,7 +292,7 @@ function wireSignupForm() {
 
   const requestedStep = new URLSearchParams(window.location.search).get('step');
   const pendingEmail = getPendingConfirmationEmail();
-  if (otpForm && (requestedStep === 'verify' || pendingEmail)) {
+  if (otpForm && (requestedStep === 'verify' / pendingEmail)) {
     goToVerifyStep(pendingEmail);
   } else {
     showSignupStep('signup');

@@ -1,36 +1,36 @@
 ﻿<!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TaskForge AI - Sign In</title>
-    <link rel="stylesheet" href="css/styles.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TaskForge AI - Sign In</title>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <div class="auth-wrapper">
-        <div class="brand-header">
-            <h1>TaskForge<span>AI</span></h1>
-            <p>Enterprise Serverless Task Manager</p>
-        </div>
+  <div class="auth-container">
+    <h1>TaskForgeAI</h1>
+    <p class="subtitle">Enterprise Serverless Task Manager</p>
 
-        <div id="alert" class="alert"></div>
+    <div id="login-error" class="error-message" hidden></div>
+    <div id="login-notice" class="notice-message" hidden></div>
 
-        <form id="login-form">
-            <div class="form-group">
-                <label>Email Address</label>
-                <input type="email" id="email" required placeholder="user@taskforge.ai">
-            </div>
-            <div class="form-group">
-                <label>Password</label>
-                <input type="password" id="password" required placeholder="••••••••">
-            </div>
-            <button type="submit" id="submit-btn" class="btn-primary">Sign In</button>
-        </form>
+    <form id="login-form">
+      <div class="form-group">
+        <label for="login-email">Email Address</label>
+        <input type="email" id="login-email" required placeholder="user@taskforge.ai">
+      </div>
+      <div class="form-group">
+        <label for="login-password">Password</label>
+        <input type="password" id="login-password" required placeholder="••••••••">
+      </div>
+      <button type="submit" id="login-submit" class="primary-btn">Sign In</button>
+    </form>
 
-        <div class="auth-footer">
-            Don't have an account? <a href="signup.html">Sign Up</a>
-        </div>
+    <div class="auth-links">
+      Don't have an account? <a href="signup.html">Sign Up</a>
     </div>
-    <script type="module" src="js/auth.js"></script>
+  </div>
+
+  <script type="module" src="js/auth.js"></script>
 </body>
 </html>
