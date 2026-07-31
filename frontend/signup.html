@@ -1,0 +1,45 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TaskForge AI - Sign Up</title>
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <div class="auth-wrapper">
+        <div class="brand-header">
+            <h1>TaskForge<span>AI</span></h1>
+            <p>Create your enterprise account</p>
+        </div>
+
+        <div id="alert" class="alert"></div>
+
+        <form id="signup-form">
+            <div class="form-group">
+                <label>Email Address</label>
+                <input type="email" id="email" required placeholder="user@taskforge.ai">
+            </div>
+            <div class="form-group">
+                <label>Password</label>
+                <input type="password" id="password" required placeholder="••••••••">
+                <p class="password-hint">Min 8 chars: Upper, Lower, Number & Special Char.</p>
+            </div>
+            <button type="submit" id="signup-btn" class="btn-primary">Create Account</button>
+        </form>
+
+        <form id="confirm-form" style="display: none;">
+            <div class="form-group">
+                <label>Verification Code (OTP)</label>
+                <input type="text" id="confirmation-code" required placeholder="123456">
+            </div>
+            <button type="submit" id="confirm-btn" class="btn-primary">Verify Account</button>
+        </form>
+
+        <div class="auth-footer">
+            Already have an account? <a href="login.html">Sign In</a>
+        </div>
+    </div>
+    <script type="module" src="js/auth.js"></script>
+</body>
+</html>
