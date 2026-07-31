@@ -1,0 +1,399 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  TaskForge AI - Enterprise Serverless Smart Task Management Platform Infrastructure.
+  Phase 3.2: Cognito User Pool and User Pool Client Configuration.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: TaskForgeAI
+    Description: Project identifier for resource tagging and naming.
+
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - test
+      - prod
+    Description: Target deployment environment.
+
+  Owner:
+    Type: String
+    Default: Ibad
+    Description: Resource owner tag value.
+
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    Description: CloudWatch Log Group retention period in days.
+
+  LambdaMemorySize:
+    Type: Number
+    Default: 256
+    Description: Memory allocation for Task API Lambda function in MB.
+
+  LambdaTimeout:
+    Type: Number
+    Default: 15
+    Description: Execution timeout for Task API Lambda function in seconds.
+
+Resources:
+
+  # =========================================================================
+  # DATABASE LAYER (Single-Table Design Architecture)
+  # =========================================================================
+  TaskForgeTasksTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-Tasks-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: taskId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH  # Format: USER#<userId>
+        - AttributeName: taskId
+          KeyType: RANGE # Format: TASK#<uuid> | PROFILE | SETTINGS
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref Owner
+        - Key: ManagedBy
+          Value: CloudFormation
+
+  # =========================================================================
+  # OBSERVABILITY & LOGGING LAYER
+  # =========================================================================
+  TaskApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ProjectName}-TaskApi-${Environment}-${AWS::AccountId}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  # =========================================================================
+  # SECURITY & IAM LAYER
+  # =========================================================================
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-LambdaExecutionRole-${Environment}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub "${ProjectName}-LambdaPolicy-${Environment}"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt TaskApiLogGroup.Arn
+
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource: !GetAtt TaskForgeTasksTable.Arn
+
+  # =========================================================================
+  # AUTHENTICATION LAYER - PHASE 3.1 & 3.2 (COGNITO USER POOL & CLIENT)
+  # =========================================================================
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${ProjectName}-UserPool-${Environment}"
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate:
+          - email
+      UserPoolAddOns:
+        AdvancedSecurityMode: "OFF"
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub "${ProjectName}-WebClient-${Environment}"
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false  # Required for public/browser frontend clients
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+      PreventUserExistenceErrors: ENABLED
+
+  # =========================================================================
+  # COMPUTE LAYER (LAMBDA)
+  # =========================================================================
+  TaskApiLambdaFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: TaskApiLogGroup
+    Properties:
+      FunctionName: !Sub "${ProjectName}-TaskApi-${Environment}"
+      Runtime: python3.13
+      Handler: index.lambda_handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: !Ref LambdaTimeout
+      MemorySize: !Ref LambdaMemorySize
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref TaskForgeTasksTable
+      Code:
+        ZipFile: |
+          import json
+          import os
+          import uuid
+          import logging
+          from datetime import datetime, timezone
+          import boto3
+          from boto3.dynamodb.conditions import Key
+          from botocore.exceptions import ClientError
+
+          logger = logging.getLogger()
+          logger.setLevel(logging.INFO)
+
+          TABLE_NAME = os.environ.get("TABLE_NAME", "TaskForgeAI-Tasks-dev")
+          dynamodb = boto3.resource("dynamodb")
+          table = dynamodb.Table(TABLE_NAME)
+
+          CORS_HEADERS = {
+              "Content-Type": "application/json",
+              "Access-Control-Allow-Origin": "*",
+              "Access-Control-Allow-Headers": "Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token",
+              "Access-Control-Allow-Methods": "OPTIONS,GET,POST,PUT,DELETE"
+          }
+
+          def build_response(status_code: int, body: dict):
+              return {
+                  "statusCode": status_code,
+                  "headers": CORS_HEADERS,
+                  "body": json.dumps(body)
+              }
+
+          def format_pk(user_id: str) -> str:
+              return f"USER#{user_id}" if not user_id.startswith("USER#") else user_id
+
+          def format_sk(task_id: str) -> str:
+              return f"TASK#{task_id}" if not task_id.startswith("TASK#") else task_id
+
+          def lambda_handler(event, context):
+              logger.info("Received event: %s", json.dumps(event))
+              http_method = event.get("httpMethod")
+
+              try:
+                  if http_method == "POST":
+                      return create_task(event)
+                  elif http_method == "GET":
+                      return get_tasks(event)
+                  elif http_method == "PUT":
+                      return update_task(event)
+                  elif http_method == "DELETE":
+                      return delete_task(event)
+                  else:
+                      return build_response(400, {"error": f"Unsupported HTTP method: {http_method}"})
+              except ClientError as err:
+                  logger.error("DynamoDB error: %s", err.response['Error']['Message'])
+                  return build_response(500, {"error": "Database operation failed", "details": err.response['Error']['Message']})
+              except Exception as exc:
+                  logger.error("Unhandled exception: %s", str(exc))
+                  return build_response(500, {"error": "Internal server error", "details": str(exc)})
+
+          def create_task(event):
+              body = json.loads(event.get("body", "{}"))
+              raw_user_id = body.get("userId")
+              title = body.get("title")
+              description = body.get("description", "")
+              status = body.get("status", "PENDING")
+              due_date = body.get("dueDate", "")
+
+              if not raw_user_id or not title:
+                  return build_response(400, {"error": "Missing required fields: userId or title"})
+
+              generated_uuid = str(uuid.uuid4())
+              pk = format_pk(raw_user_id)
+              sk = format_sk(generated_uuid)
+              now = datetime.now(timezone.utc).isoformat()
+
+              item = {
+                  "userId": pk,
+                  "taskId": sk,
+                  "rawTaskId": generated_uuid,
+                  "title": title,
+                  "description": description,
+                  "status": status,
+                  "dueDate": due_date,
+                  "createdAt": now,
+                  "updatedAt": now
+              }
+
+              table.put_item(Item=item)
+              logger.info("Created task %s for user %s", sk, pk)
+              return build_response(201, {"message": "Task created successfully", "task": item})
+
+          def get_tasks(event):
+              query_params = event.get("queryStringParameters") or {}
+              raw_user_id = query_params.get("userId")
+
+              if not raw_user_id:
+                  return build_response(400, {"error": "Query parameter 'userId' is required"})
+
+              pk = format_pk(raw_user_id)
+              response = table.query(
+                  KeyConditionExpression=Key("userId").eq(pk) & Key("taskId").begins_with("TASK#")
+              )
+
+              items = response.get("Items", [])
+              logger.info("Retrieved %d tasks for user %s", len(items), pk)
+              return build_response(200, {"userId": pk, "tasks": items, "count": len(items)})
+
+          def update_task(event):
+              body = json.loads(event.get("body", "{}"))
+              raw_user_id = body.get("userId")
+              raw_task_id = body.get("taskId")
+              title = body.get("title")
+              description = body.get("description")
+              status = body.get("status")
+              due_date = body.get("dueDate")
+
+              if not raw_user_id or not raw_task_id:
+                  return build_response(400, {"error": "Missing required fields: userId or taskId"})
+
+              pk = format_pk(raw_user_id)
+              sk = format_sk(raw_task_id)
+              now = datetime.now(timezone.utc).isoformat()
+
+              update_expression = "SET updatedAt = :u"
+              expression_attribute_values = {":u": now}
+              expression_attribute_names = {}
+
+              if title:
+                  update_expression += ", #t = :t"
+                  expression_attribute_values[":t"] = title
+                  expression_attribute_names["#t"] = "title"
+              if description is not None:
+                  update_expression += ", #d = :d"
+                  expression_attribute_values[":d"] = description
+                  expression_attribute_names["#d"] = "description"
+              if status:
+                  update_expression += ", #s = :s"
+                  expression_attribute_values[":s"] = status
+                  expression_attribute_names["#s"] = "status"
+              if due_date is not None:
+                  update_expression += ", #dueDate = :dd"
+                  expression_attribute_values[":dd"] = due_date
+                  expression_attribute_names["#dueDate"] = "dueDate"
+
+              kwargs = {
+                  "Key": {"userId": pk, "taskId": sk},
+                  "UpdateExpression": update_expression,
+                  "ExpressionAttributeValues": expression_attribute_values,
+                  "ReturnValues": "ALL_NEW"
+              }
+
+              if expression_attribute_names:
+                  kwargs["ExpressionAttributeNames"] = expression_attribute_names
+
+              response = table.update_item(**kwargs)
+              logger.info("Updated task %s for user %s", sk, pk)
+              return build_response(200, {"message": "Task updated successfully", "task": response.get("Attributes")})
+
+          def delete_task(event):
+              body = json.loads(event.get("body", "{}"))
+              raw_user_id = body.get("userId")
+              raw_task_id = body.get("taskId")
+
+              if not raw_user_id or not raw_task_id:
+                  return build_response(400, {"error": "Missing required fields: userId or taskId"})
+
+              pk = format_pk(raw_user_id)
+              sk = format_sk(raw_task_id)
+
+              table.delete_item(
+                  Key={
+                      "userId": pk,
+                      "taskId": sk
+                  }
+              )
+
+              logger.info("Deleted task %s for user %s", sk, pk)
+              return build_response(200, {"message": f"Task {sk} deleted successfully"})
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref Owner
+        - Key: ManagedBy
+          Value: CloudFormation
+
+# =========================================================================
+# STACK OUTPUTS
+# =========================================================================
+Outputs:
+  DynamoDBTableName:
+    Description: "DynamoDB Table Name for Task management"
+    Value: !Ref TaskForgeTasksTable
+    Export:
+      Name: !Sub "${ProjectName}-TableName-${Environment}"
+
+  UserPoolId:
+    Description: "Cognito User Pool ID"
+    Value: !Ref UserPool
+    Export:
+      Name: !Sub "${ProjectName}-UserPoolId-${Environment}"
+
+  UserPoolArn:
+    Description: "Cognito User Pool ARN"
+    Value: !GetAtt UserPool.Arn
+    Export:
+      Name: !Sub "${ProjectName}-UserPoolArn-${Environment}"
+
+  UserPoolClientId:
+    Description: "Cognito User Pool Client ID"
+    Value: !Ref UserPoolClient
+    Export:
+      Name: !Sub "${ProjectName}-UserPoolClientId-${Environment}"
+
+  LambdaFunctionArn:
+    Description: "ARN of the Task API Lambda Function"
+    Value: !GetAtt TaskApiLambdaFunction.Arn
+    Export:
+      Name: !Sub "${ProjectName}-LambdaArn-${Environment}"
