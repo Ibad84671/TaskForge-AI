@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   TaskForge AI - Enterprise Serverless Smart Task Management Platform Infrastructure.
-  Phase 3.2: Cognito User Pool and User Pool Client Configuration.
+  Phase 4: REST API Gateway Integration with Cognito Authorizer.
 
 Parameters:
   ProjectName:
@@ -115,7 +115,7 @@ Resources:
                 Resource: !GetAtt TaskForgeTasksTable.Arn
 
   # =========================================================================
-  # AUTHENTICATION LAYER - PHASE 3.1 & 3.2 (COGNITO USER POOL & CLIENT)
+  # AUTHENTICATION LAYER (COGNITO USER POOL & CLIENT)
   # =========================================================================
   UserPool:
     Type: AWS::Cognito::UserPool
@@ -152,7 +152,7 @@ Resources:
     Properties:
       ClientName: !Sub "${ProjectName}-WebClient-${Environment}"
       UserPoolId: !Ref UserPool
-      GenerateSecret: false  # Required for public/browser frontend clients
+      GenerateSecret: false
       ExplicitAuthFlows:
         - ALLOW_USER_SRP_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
@@ -364,6 +364,99 @@ Resources:
         - Key: ManagedBy
           Value: CloudFormation
 
+  # =========================================================================
+  # API GATEWAY LAYER WITH COGNITO AUTHORIZER
+  # =========================================================================
+  TaskRestApi:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Sub "${ProjectName}-Api-${Environment}"
+      Description: REST API for TaskForge AI Task Management Service
+      EndpointConfiguration:
+        Types:
+          - REGIONAL
+
+  CognitoAuthorizer:
+    Type: AWS::ApiGateway::Authorizer
+    Properties:
+      Name: !Sub "${ProjectName}-CognitoAuthorizer-${Environment}"
+      RestApiId: !Ref TaskRestApi
+      Type: COGNITO_USER_POOLS
+      IdentitySource: method.request.header.Authorization
+      ProviderARNs:
+        - !GetAtt UserPool.Arn
+
+  TasksResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref TaskRestApi
+      ParentId: !GetAtt TaskRestApi.RootResourceId
+      PathPart: tasks
+
+  # OPTIONS Method for CORS Preflight
+  TasksOptionsMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref TaskRestApi
+      ResourceId: !Ref TasksResource
+      HttpMethod: OPTIONS
+      AuthorizationType: NONE
+      Integration:
+        Type: MOCK
+        RequestTemplates:
+          application/json: '{"statusCode": 200}'
+        IntegrationResponses:
+          - StatusCode: '200'
+            ResponseParameters:
+              method.response.header.Access-Control-Allow-Headers: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+              method.response.header.Access-Control-Allow-Methods: "'OPTIONS,GET,POST,PUT,DELETE'"
+              method.response.header.Access-Control-Allow-Origin: "'*'"
+      MethodResponses:
+        - StatusCode: '200'
+          ResponseParameters:
+            method.response.header.Access-Control-Allow-Headers: true
+            method.response.header.Access-Control-Allow-Methods: true
+            method.response.header.Access-Control-Allow-Origin: true
+
+  # Protected ANY Method (GET, POST, PUT, DELETE) linked to Lambda and Cognito
+  TasksAnyMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref TaskRestApi
+      ResourceId: !Ref TasksResource
+      HttpMethod: ANY
+      AuthorizationType: COGNITO_USER_POOLS
+      AuthorizerId: !Ref CognitoAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${TaskApiLambdaFunction.Arn}/invocations"
+
+  # API Deployment
+  ApiDeployment:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn:
+      - TasksAnyMethod
+      - TasksOptionsMethod
+    Properties:
+      RestApiId: !Ref TaskRestApi
+
+  ApiStage:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      RestApiId: !Ref TaskRestApi
+      DeploymentId: !Ref ApiDeployment
+      StageName: !Ref Environment
+
+  # Permission for API Gateway to invoke Lambda
+  LambdaApiGatewayPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref TaskApiLambdaFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${TaskRestApi}/*/*/*"
+
 # =========================================================================
 # STACK OUTPUTS
 # =========================================================================
@@ -397,3 +490,9 @@ Outputs:
     Value: !GetAtt TaskApiLambdaFunction.Arn
     Export:
       Name: !Sub "${ProjectName}-LambdaArn-${Environment}"
+
+  ApiEndpoint:
+    Description: "Base URL of the Task Management REST API"
+    Value: !Sub "https://${TaskRestApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}/tasks"
+    Export:
+      Name: !Sub "${ProjectName}-ApiEndpoint-${Environment}"
