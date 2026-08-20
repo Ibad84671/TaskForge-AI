@@ -10,6 +10,7 @@
     <a class="nav-item" href="#focus">✦ <span>AI focus</span></a>
     <div class="nav-label">Manage</div>
     <a class="nav-item" href="#analytics">◌ <span>Insights</span></a>
+    <a class="nav-item" href="#about">ⓘ <span>About TaskForge</span></a>
     <button class="nav-item" id="shortcut-button">⌘ <span>Shortcuts</span></button>
     <div class="sidebar-footer"><button class="nav-item" id="logout-button">↪ <span>Sign out</span></button></div>
   </aside>
@@ -24,9 +25,30 @@
       </div>
       <aside class="panel" id="focus"><div class="ai-panel"><div class="ai-intro"><div class="ai-title">✦ AI productivity layer</div><div class="ai-copy">Use AI when you need leverage. Suggestions never change your tasks silently.</div></div><div class="field-label">Selected task</div><select id="ai-task-select"><option value="">Choose a task…</option></select><div class="ai-actions"><button class="ghost-btn" data-ai="breakdown">Break down task</button><button class="ghost-btn" data-ai="summarize">Summarize</button><button class="ghost-btn" data-ai="rewrite">Rewrite clearly</button><button class="ghost-btn" data-ai="daily-plan">Build daily focus</button></div><div id="ai-output" class="ai-output" style="margin-top:12px">AI suggestions will appear here.</div></div></aside>
     </section>
+
+    <section class="about-section" id="about" aria-labelledby="about-title">
+      <div class="about-hero">
+        <div class="about-kicker">ABOUT TASKFORGE AI</div>
+        <h2 id="about-title">Work smarter.<br><span>Build momentum.</span></h2>
+        <p>TaskForge AI is an intelligent serverless workspace for capturing, organizing, prioritizing, and completing work with practical AI assistance built directly into the task lifecycle.</p>
+        <div class="about-pills"><span>Serverless by design</span><span>AI-assisted productivity</span><span>Security first</span></div>
+      </div>
+      <div class="about-grid">
+        <article class="about-card"><span class="about-number">01</span><h3>AI with purpose</h3><p>Break down complex work, summarize tasks, improve clarity, and build focused plans without turning TaskForge into another generic chatbot.</p></article>
+        <article class="about-card"><span class="about-number">02</span><h3>Serverless at the core</h3><p>Managed AWS services provide an elastic foundation with less infrastructure overhead and a deployment model designed for real-world cloud applications.</p></article>
+        <article class="about-card"><span class="about-number">03</span><h3>Security first</h3><p>Authenticated requests, server-side identity resolution, user-isolated task access, and least-privilege infrastructure protect the workspace.</p></article>
+        <article class="about-card"><span class="about-number">04</span><h3>Human in control</h3><p>AI produces suggestions and structured results. Important task changes remain explicit and user-controlled rather than happening silently.</p></article>
+      </div>
+      <div class="about-architecture">
+        <div><div class="about-kicker">AWS SERVERLESS STACK</div><h3>Built to scale without unnecessary infrastructure.</h3><p>TaskForge connects identity, APIs, compute, storage, AI, delivery, and observability into one cohesive serverless platform.</p></div>
+        <div class="architecture-flow" aria-label="TaskForge AWS architecture"><span>Cognito</span><b>→</b><span>API Gateway</span><b>→</b><span>Lambda</span><b>→</b><span>DynamoDB</span><div class="flow-ai">Lambda <b>→</b> Bedrock</div><div class="flow-edge">S3 <b>→</b> CloudFront</div></div>
+      </div>
+      <div class="about-principles"><div><strong>Secure</strong><span>Identity-aware access</span></div><div><strong>Observable</strong><span>Operational visibility</span></div><div><strong>Scalable</strong><span>Managed serverless services</span></div><div><strong>Human-led AI</strong><span>Suggestions, not silent actions</span></div></div>
+      <div class="about-footer"><span>TaskForge AI</span><span>Intelligent productivity on AWS</span><span>Built for real-world engineering</span></div>
+    </section>
   </main>
 </div>
 <div class="modal-backdrop" id="task-modal" hidden><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-head"><strong id="modal-title">New task</strong><button class="icon-btn" id="close-modal" aria-label="Close">×</button></div><form id="task-form"><div class="modal-body"><div id="modal-error" class="error" hidden></div><div class="form-grid"><div><label class="field-label" for="task-title">Title</label><input id="task-title" maxlength="240" required placeholder="What needs to happen?"></div><div><label class="field-label" for="task-description">Description</label><textarea id="task-description" rows="5" maxlength="10000" placeholder="Context, outcome, acceptance criteria…"></textarea></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label class="field-label" for="task-status">Status</label><select id="task-status"><option value="TODO">To do</option><option value="IN_PROGRESS">In progress</option><option value="BLOCKED">Blocked</option><option value="DONE">Done</option><option value="BACKLOG">Backlog</option></select></div><div><label class="field-label" for="task-priority">Priority</label><select id="task-priority"><option value="MEDIUM">Medium</option><option value="LOW">Low</option><option value="HIGH">High</option><option value="URGENT">Urgent</option></select></div></div><div><label class="field-label" for="task-due">Due date</label><input id="task-due" type="datetime-local"></div></div></div><div class="modal-foot"><button type="button" class="ghost-btn" id="cancel-modal">Cancel</button><div style="display:flex;gap:8px"><button type="button" class="ghost-btn" id="delete-modal" hidden>Delete</button><button type="submit" class="primary-btn" id="save-task">Create task</button></div></div></form></section></div>
-<div class="modal-backdrop" id="command-modal" hidden><section class="modal command" role="dialog" aria-modal="true"><div class="modal-body"><input id="command-input" placeholder="Search commands…" aria-label="Search commands"><div class="command-list" id="command-list"><button class="command-item" data-command="new">+ Create a task</button><button class="command-item" data-command="focus">✦ Build AI daily focus</button><button class="command-item" data-command="search">/ Focus search</button><button class="command-item" data-command="signout">↪ Sign out</button></div></div></section></div>
+<div class="modal-backdrop" id="command-modal" hidden><section class="modal command" role="dialog" aria-modal="true"><div class="modal-body"><input id="command-input" placeholder="Search commands…" aria-label="Search commands"><div class="command-list" id="command-list"><button class="command-item" data-command="new">+ Create a task</button><button class="command-item" data-command="focus">✦ Build AI daily focus</button><button class="command-item" data-command="search">/ Focus search</button><button class="command-item" data-command="about">ⓘ About TaskForge</button><button class="command-item" data-command="signout">↪ Sign out</button></div></div></section></div>
 <div class="toast" id="toast" hidden></div>
 <script type="module" src="js/dashboard.js"></script></body></html>
