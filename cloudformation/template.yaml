@@ -13,7 +13,6 @@ Parameters:
   BedrockModelId:
     Type: String
     Default: amazon.nova-lite-v1:0
-    Description: Regional Bedrock model used only for explicit AI actions.
   LogRetentionDays:
     Type: Number
     Default: 14
@@ -55,11 +54,6 @@ Resources:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
         SSEEnabled: true
-      Tags:
-        - Key: Project
-          Value: !Ref ProjectName
-        - Key: Environment
-          Value: !Ref Environment
 
   UserPool:
     Type: AWS::Cognito::UserPool
@@ -109,7 +103,7 @@ Resources:
       Name: !Sub '${ProjectName}-Api-${Environment}'
       StageName: !Ref Environment
       EndpointConfiguration: REGIONAL
-      Cors: "'Content-Type,Authorization'"
+      Cors: "'*'"
       Auth:
         DefaultAuthorizer: CognitoAuthorizer
         AddDefaultAuthorizerToCorsPreflight: false
@@ -187,11 +181,6 @@ Resources:
         RestrictPublicBuckets: true
       VersioningConfiguration:
         Status: Enabled
-      Tags:
-        - Key: Project
-          Value: !Ref ProjectName
-        - Key: Environment
-          Value: !Ref Environment
 
   FrontendOriginAccessControl:
     Type: AWS::CloudFront::OriginAccessControl
@@ -205,7 +194,6 @@ Resources:
 
   FrontendDistribution:
     Type: AWS::CloudFront::Distribution
-    DependsOn: FrontendOriginAccessControl
     Properties:
       DistributionConfig:
         Enabled: true
