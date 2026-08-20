@@ -76,8 +76,6 @@ Resources:
             Priority: 1
       UserAttributeUpdateSettings:
         AttributesRequireVerificationBeforeUpdate: [email]
-      UserPoolAddOns:
-        AdvancedSecurityMode: AUDIT
       Schema:
         - Name: email
           AttributeDataType: String
