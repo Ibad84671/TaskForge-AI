@@ -1,99 +1,230 @@
-﻿# 🚀 TaskForge AI - Enterprise Serverless Task Manager
+# 🤖 TaskForge AI
 
-<div align="center">
+> **Intelligent serverless task management, powered by AWS and optional generative AI.**
 
-[![AWS Architecture](https://img.shields.io/badge/AWS-Serverless-orange?style=for-the-badge&logo=amazonaws)](https://aws.amazon.com/)
-[![Lambda](https://img.shields.io/badge/AWS-Lambda-FF9900?style=for-the-badge&logo=awslambda)](https://aws.amazon.com/lambda/)
-[![Cognito](https://img.shields.io/badge/AWS-Cognito-DD344C?style=for-the-badge&logo=amazoncognito)](https://aws.amazon.com/cognito/)
-[![DynamoDB](https://img.shields.io/badge/AWS-DynamoDB-4053D6?style=for-the-badge&logo=amazondynamodb)](https://aws.amazon.com/dynamodb/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
+TaskForge AI is a focused productivity workspace for creating, organizing, prioritizing and completing work. The product stays deliberately task-first: AI is an assistive layer, not a chatbot bolted onto a task list.
 
-*An enterprise-grade, highly secure, fully serverless task management application built with modern AWS cloud infrastructure and AI-driven capabilities.*
+## What changed
 
-</div>
+This repository has been upgraded from a fragile CRUD prototype into a cohesive serverless product with:
 
----
+- Premium responsive workspace UI with design tokens and reusable interaction patterns
+- Task lifecycle: create, edit, complete/reopen, delete, status, priority, due date and description
+- Search and server-side filtering
+- Cognito authentication with protected API routes
+- Backend ownership derived from the authenticated Cognito `sub` claim — browser-supplied user IDs are not trusted
+- DynamoDB single-partition-per-user access pattern with bounded queries and pagination tokens
+- Optional Amazon Bedrock `Converse` integration for task breakdown, summaries, rewrites and daily focus plans
+- Explicit AI suggestion semantics; AI never silently mutates tasks
+- Private S3 frontend origin protected by CloudFront Origin Access Control
+- AWS SAM/CloudFormation infrastructure as the deployment source of truth
+- Bash and PowerShell deployment/validation/cleanup scripts
+- CI validation for Python, SAM, credential patterns and security invariants
 
-## 📌 Overview
+## Architecture
 
-**TaskForge AI** is a production-ready serverless cloud application designed to demonstrate enterprise architecture patterns on Amazon Web Services. It features robust token-based user authentication via Amazon Cognito, a lightning-fast serverless backend powered by AWS Lambda and Amazon API Gateway, and resilient NoSQL persistence using Amazon DynamoDB.
+```mermaid
+flowchart LR
+    U[User] --> CF[CloudFront]
+    CF --> S3[S3 Private Frontend]
+    U --> C[Cognito User Pool]
+    U --> API[API Gateway REST]
+    C --> API
+    API --> L[Lambda Task API]
+    L --> D[DynamoDB]
+    L --> B[Amazon Bedrock]
+    L --> CW[CloudWatch Logs]
+```
 
----
+### Request flow
 
-## 🏗️ Architecture & Tech Stack
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant F as CloudFront/S3
+    participant C as Cognito
+    participant A as API Gateway
+    participant L as Lambda
+    participant D as DynamoDB
 
-The application follows a clean 3-tier serverless design pattern:
+    U->>F: Open TaskForge
+    U->>C: Sign in
+    C-->>U: Cognito tokens
+    U->>A: Authenticated task request
+    A->>L: Validate authorizer context
+    L->>D: Query USER#<sub>
+    D-->>L: User-owned tasks
+    L-->>A: JSON response
+    A-->>U: Updated workspace
+```
 
-* **Frontend:** HTML5, Modern CSS3 (Enterprise Dark Mode UI), Vanilla JavaScript (ES6+ modular architecture).
-* **Authentication & Authorization:** Amazon Cognito User Pools (JWT-based ID/Access Tokens with secure API Gateway Authorizers).
-* **Compute Layer:** AWS Lambda (Python 3.11 runtime executing optimized business logic).
-* **API Gateway:** Amazon API Gateway (REST API endpoints with CORS enabled and secure routes).
-* **Database Layer:** Amazon DynamoDB (Single-table or dedicated item design with provisioned/on-demand capacity).
-* **Infrastructure as Code (IaC):** AWS CloudFormation / AWS SAM templates for automated cloud resource provisioning.
+### AI flow
 
----
+```mermaid
+flowchart TD
+    U[User] --> UI[AI action]
+    UI --> API[POST /ai]
+    API --> L[Lambda]
+    L --> B[Bedrock Converse]
+    B --> R[Suggestion]
+    R --> U
+    U --> C[Optional user confirmation]
+```
 
-## 📂 Repository Structure
+## Data model
 
-\\\	ext
+The DynamoDB table uses:
+
+| Key | Shape | Purpose |
+|---|---|---|
+| Partition key | `USER#<Cognito sub>` | Hard ownership boundary |
+| Sort key | `TASK#<uuid>` | Task identity and ordered query access |
+
+Task attributes include `title`, `description`, `status`, `priority`, `dueDate`, `tags`, `createdAt`, and `updatedAt`.
+
+The API uses `Query`, not table scans. Search and filters are applied to the bounded result page returned for the authenticated user's partition.
+
+## AWS services
+
+- Amazon Cognito User Pools — authentication
+- Amazon API Gateway REST — protected API surface
+- AWS Lambda Python 3.13 — business logic
+- Amazon DynamoDB — task persistence
+- Amazon Bedrock — optional explicit AI actions
+- Amazon S3 — private frontend storage
+- Amazon CloudFront — HTTPS delivery and S3 origin protection
+- Amazon CloudWatch Logs — operational logging
+- AWS CloudFormation via AWS SAM — infrastructure as code
+
+## Repository structure
+
+```text
 TaskForge-AI/
-├── 📁 cloudformation/       # AWS Infrastructure as Code templates
-├── 📁 lambda/
-│   └── task-api/            # Python backend Lambda function & handler
-├── 📁 frontend/
-│   ├── 📁 assets/           # Images, logos, and UI graphics
-│   ├── 📁 css/              # Design stylesheets & themes
-│   ├── 📁 js/               # Modular frontend scripts (auth, api, dashboard)
-│   ├── dashboard.html       # Enterprise task control center
-│   ├── login.html           # Secure user sign-in portal
-   ├── signup.html          # User registration & verification flow
-│   └── index.html           # Smart router / welcome portal
-└── README.md                # Project documentation
-\\\
+├── .github/workflows/quality.yml
+├── cloudformation/template.yaml
+├── docs/architecture.md
+├── frontend/
+│   ├── dashboard.html
+│   ├── index.html
+│   ├── login.html
+│   ├── signup.html
+│   ├── styles.css
+│   └── js/
+│       ├── api.js
+│       ├── auth.js
+│       ├── config.js
+│       └── dashboard.js
+├── lambda/task-api/lambda_function.py
+├── scripts/
+│   ├── deploy.sh
+│   ├── deploy.ps1
+│   ├── validate.sh
+│   ├── validate.ps1
+│   ├── destroy.sh
+│   └── destroy.ps1
+├── tests/test_lambda.py
+├── SECURITY.md
+├── CHANGELOG.md
+└── README.md
+```
 
----
+## Local development
 
-## ✨ Key Features
+The frontend is plain HTML/CSS/ES modules. The application expects a deployed API and Cognito user pool.
 
-- **🔐 Enterprise Authentication:** Secure sign-up, email verification (OTP), and JWT token management via Amazon Cognito.
-- **⚡ Real-Time Task Operations:** Create, read, update, delete (CRUD) tasks seamlessly with instant UI state updates.
-- **📊 Advanced Filtering & Search:** Sort tasks by status (Pending, In Progress, Completed) and priority levels.
-- **🎨 Modern Dark UI/UX:** Crafted with a professional glassmorphism dark aesthetic, customized for developer and enterprise productivity.
-- **🛡️ Secure REST APIs:** Protected endpoints ensuring only authenticated users can access or mutate task data.
+1. Install AWS CLI and AWS SAM CLI.
+2. Configure AWS credentials with an identity allowed to deploy the stack.
+3. Validate the infrastructure:
 
----
+```bash
+./scripts/validate.sh
+```
 
-## 🚀 Getting Started Locally
+4. Deploy everything:
 
-To run the frontend interface locally for development or testing:
+```bash
+./scripts/deploy.sh
+```
 
-1. Clone the repository:
-   \\\ash
-   git clone https://github.com/ibad84671/TaskForge-AI.git
-   cd TaskForge-AI/frontend
-   \\\
-2. Open the project in **VS Code**:
-   \\\ash
-   code .
-   \\\
-3. Use the **Live Server** extension in VS Code to run login.html, or open it directly in your browser.
+On Windows PowerShell:
 
----
+```powershell
+.\scripts\validate.ps1
+.\scripts\deploy.ps1
+```
 
-## ⚙️ Cloud Deployment
+The deployment script builds the SAM/CloudFormation application, deploys the AWS resources, reads stack outputs, generates a temporary frontend configuration, uploads the frontend to the private S3 bucket, and invalidates CloudFront.
 
-The backend infrastructure is fully automated via AWS CloudFormation. 
-- Deploy the template located in cloudformation/ to provision your Lambda functions, API Gateway, DynamoDB tables, and Cognito User Pools seamlessly.
+## Configuration
 
----
+`frontend/js/config.js` intentionally contains placeholders. Do not commit live access tokens or credentials. Deployment scripts replace these placeholders in a temporary staging copy using CloudFormation outputs.
 
-## 👨‍💻 Author
+The default AI model is `amazon.nova-lite-v1:0`. Change it at deployment time with `BedrockModelId` if the target AWS account/Region has access to another supported model.
 
-**Ibad Shaikh**
-- GitHub: [@ibad84671](https://github.com/ibad84671)
+AI is optional. If Bedrock is unavailable or not configured, core task CRUD continues to work.
 
----
+## AI features
 
-<div align="center">
-  <p>Built with ❤️ and AWS Serverless</p>
-</div>
+- **Break down** — convert a complex task into actionable steps
+- **Summarize** — compress task context into a short execution summary
+- **Rewrite clearly** — improve title/description wording
+- **Daily focus** — recommend priorities across the current task set
+
+AI calls are explicit and bounded. They have input-size limits and do not perform destructive mutations. The UI labels returned content as suggestions.
+
+## Security model
+
+The API is protected by a Cognito user-pool authorizer. Lambda derives the owner from `requestContext.authorizer.claims.sub`; it does not accept a browser-provided `userId` for authorization. DynamoDB keys are constructed from that authenticated subject.
+
+IAM is scoped to the TaskForge table and the configured Bedrock foundation model. The frontend bucket is private and CloudFront reads it through Origin Access Control.
+
+See [`SECURITY.md`](SECURITY.md) for the security checklist and credential-handling policy.
+
+## Testing
+
+Run:
+
+```bash
+python -m unittest discover -s tests -v
+python -m py_compile lambda/task-api/lambda_function.py
+sam validate --template-file cloudformation/template.yaml
+```
+
+CI runs these checks on pushes and pull requests targeting `master`.
+
+## Cost awareness
+
+TaskForge uses serverless/on-demand services, but serverless does not mean free. DynamoDB reads/writes, Lambda invocations, API Gateway requests, CloudFront transfer, S3 storage/requests, Cognito usage and Bedrock inference can incur charges. Bedrock is especially usage-sensitive; keep AI actions explicit and bounded.
+
+## Cleanup
+
+Use the safety-confirmed destroy script:
+
+```bash
+./scripts/destroy.sh
+```
+
+or:
+
+```powershell
+.\scripts\destroy.ps1
+```
+
+Review the stack and AWS account before deletion. Production environments should use an explicit backup/retention strategy before destructive cleanup.
+
+## Roadmap
+
+- richer task relationships and dependencies
+- calendar-aware planning
+- activity history
+- organization/workspace collaboration
+- stronger automated browser E2E coverage
+- optional GitHub/OIDC deployment pipeline
+
+## Author
+
+**Ibad Shaikh** — [Ibad84671](https://github.com/Ibad84671)
+
+## License
+
+MIT. See the repository license file when present.

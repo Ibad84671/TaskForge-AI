@@ -1,274 +1,153 @@
-AWSTemplateFormatVersion: '2010-09-09'
-Description: >
-  TaskForge AI - Enterprise Serverless Smart Task Management Platform Infrastructure.
-  Contains DynamoDB, IAM Execution Role, and Lambda Function.
+import json, logging, os, uuid
+from datetime import datetime, timezone
+import boto3
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
-Resources:
+logger = logging.getLogger()
+logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
+table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
+ALLOWED_STATUS = {"BACKLOG", "TODO", "IN_PROGRESS", "BLOCKED", "DONE"}
+ALLOWED_PRIORITY = {"LOW", "MEDIUM", "HIGH", "URGENT"}
 
-  # =========================================================================
-  # DATABASE LAYER
-  # =========================================================================
-  TaskForgeTasksTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      TableName: TaskForgeTasks
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: userId
-          AttributeType: S
-        - AttributeName: taskId
-          AttributeType: S
-      KeySchema:
-        - AttributeName: userId
-          KeyType: HASH
-        - AttributeName: taskId
-          KeyType: RANGE
-      Tags:
-        - Key: Project
-          Value: TaskForgeAI
-        - Key: Environment
-          Value: Production
 
-  # =========================================================================
-  # SECURITY & IAM LAYER
-  # =========================================================================
-  LambdaExecutionRole:
-    Type: AWS::IAM::Role
-    Properties:
-      RoleName: TaskForgeAI-LambdaExecutionRole
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service:
-                - lambda.amazonaws.com
-            Action:
-              - sts:AssumeRole
-      Policies:
-        - PolicyName: TaskForgeAI-LambdaPolicy
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              # Permitting CloudWatch Logging
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogGroup
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: arn:aws:logs:*:*:*
+def response(status, body=None):
+    return {"statusCode": status, "headers": {"Content-Type": "application/json", "Cache-Control": "no-store"}, "body": json.dumps(body or {}, default=str)}
 
-              # Permitting Least Privilege DynamoDB Access
-              - Effect: Allow
-                Action:
-                  - dynamodb:PutItem
-                  - dynamodb:GetItem
-                  - dynamodb:UpdateItem
-                  - dynamodb:DeleteItem
-                  - dynamodb:Query
-                  - dynamodb:Scan
-                Resource: !GetAtt TaskForgeTasksTable.Arn
 
-  # =========================================================================
-  # COMPUTE LAYER (LAMBDA)
-  # =========================================================================
-  TaskApiLambdaFunction:
-    Type: AWS::Lambda::Function
-    Properties:
-      FunctionName: TaskForgeAI-TaskApi
-      Runtime: python3.13
-      Handler: index.lambda_handler
-      Role: !GetAtt LambdaExecutionRole.Arn
-      Timeout: 10
-      MemorySize: 128
-      Environment:
-        Variables:
-          TABLE_NAME: !Ref TaskForgeTasksTable
-      Code:
-        ZipFile: |
-          import json
-          import os
-          import logging
-          from datetime import datetime, timezone
-          import boto3
-          from boto3.dynamodb.conditions import Key
-          from botocore.exceptions import ClientError
+def uid_from(event):
+    claims = (event.get("requestContext", {}).get("authorizer", {}) or {}).get("claims", {}) or {}
+    uid = claims.get("sub")
+    if not uid:
+        raise PermissionError("Authenticated subject missing")
+    return str(uid)
 
-          logger = logging.getLogger()
-          logger.setLevel(logging.INFO)
 
-          TABLE_NAME = os.environ.get("TABLE_NAME", "TaskForgeTasks")
-          dynamodb = boto3.resource("dynamodb")
-          table = dynamodb.Table(TABLE_NAME)
+def parse_body(event):
+    try:
+        return json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError as exc:
+        raise ValueError("Request body must be valid JSON") from exc
 
-          CORS_HEADERS = {
-              "Content-Type": "application/json",
-              "Access-Control-Allow-Origin": "*",
-              "Access-Control-Allow-Headers": "Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token",
-              "Access-Control-Allow-Methods": "OPTIONS,GET,POST,PUT,DELETE"
-          }
 
-          def build_response(status_code: int, body: dict):
-              return {
-                  "statusCode": status_code,
-                  "headers": CORS_HEADERS,
-                  "body": json.dumps(body)
-              }
+def task_key(uid, task_id):
+    return {"userId": f"USER#{uid}", "taskId": f"TASK#{task_id.replace('TASK#', '')}"}
 
-          def lambda_handler(event, context):
-              logger.info("Received event: %s", json.dumps(event))
-              http_method = event.get("httpMethod")
 
-              try:
-                  if http_method == "POST":
-                      return create_task(event)
-                  elif http_method == "GET":
-                      return get_tasks(event)
-                  elif http_method == "PUT":
-                      return update_task(event)
-                  elif http_method == "DELETE":
-                      return delete_task(event)
-                  else:
-                      return build_response(400, {"error": f"Unsupported HTTP method: {http_method}"})
-              except ClientError as err:
-                  logger.error("DynamoDB error: %s", err.response['Error']['Message'])
-                  return build_response(500, {"error": "Database operation failed", "details": err.response['Error']['Message']})
-              except Exception as exc:
-                  logger.error("Unhandled exception: %s", str(exc))
-                  return build_response(500, {"error": "Internal server error", "details": str(exc)})
+def validate(data, partial=False):
+    if not partial and not isinstance(data.get("title"), str):
+        raise ValueError("Title is required")
+    if "title" in data and (not isinstance(data["title"], str) or not data["title"].strip() or len(data["title"]) > 240):
+        raise ValueError("Title must be 1-240 characters")
+    if "description" in data and (not isinstance(data["description"], str) or len(data["description"]) > 10000):
+        raise ValueError("Description must be 10,000 characters or fewer")
+    if "status" in data and data["status"] not in ALLOWED_STATUS:
+        raise ValueError("Invalid status")
+    if "priority" in data and data["priority"] not in ALLOWED_PRIORITY:
+        raise ValueError("Invalid priority")
+    if "dueDate" in data and data["dueDate"]:
+        try:
+            datetime.fromisoformat(str(data["dueDate"]).replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("dueDate must be ISO-8601") from exc
 
-          def create_task(event):
-              body = json.loads(event.get("body", "{}"))
-              user_id = body.get("userId")
-              task_id = body.get("taskId")
-              title = body.get("title")
-              description = body.get("description", "")
-              status = body.get("status", "PENDING")
-              due_date = body.get("dueDate", "")
 
-              if not user_id or not task_id or not title:
-                  return build_response(400, {"error": "Missing required fields: userId, taskId, or title"})
+def create_task(event, uid):
+    data = parse_body(event)
+    validate(data)
+    task_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    item = {**task_key(uid, task_id), "rawTaskId": task_id, "title": data["title"].strip(), "description": data.get("description", "").strip(), "status": data.get("status", "TODO"), "priority": data.get("priority", "MEDIUM"), "dueDate": data.get("dueDate") or None, "tags": list(dict.fromkeys(data.get("tags", []))) if isinstance(data.get("tags", []), list) else [], "createdAt": now, "updatedAt": now}
+    table.put_item(Item=item, ConditionExpression="attribute_not_exists(taskId)")
+    return response(201, {"task": item})
 
-              now = datetime.now(timezone.utc).isoformat()
-              item = {
-                  "userId": user_id,
-                  "taskId": task_id,
-                  "title": title,
-                  "description": description,
-                  "status": status,
-                  "dueDate": due_date,
-                  "createdAt": now,
-                  "updatedAt": now
-              }
 
-              table.put_item(Item=item)
-              logger.info("Created task %s for user %s", task_id, user_id)
-              return build_response(201, {"message": "Task created successfully", "task": item})
+def list_tasks(event, uid):
+    params = event.get("queryStringParameters") or {}
+    try:
+        limit = min(max(int(params.get("limit", "50")), 1), 100)
+    except ValueError:
+        raise ValueError("limit must be a number")
+    kwargs = {"KeyConditionExpression": Key("userId").eq(f"USER#{uid}") & Key("taskId").begins_with("TASK#"), "Limit": limit, "ScanIndexForward": False}
+    if params.get("nextToken"):
+        import base64
+        try:
+            kwargs["ExclusiveStartKey"] = json.loads(base64.urlsafe_b64decode(params["nextToken"]).decode())
+        except Exception as exc:
+            raise ValueError("Invalid nextToken") from exc
+    result = table.query(**kwargs)
+    items = result.get("Items", [])
+    status, priority, query = params.get("status"), params.get("priority"), (params.get("q") or "").lower().strip()
+    if status: items = [x for x in items if x.get("status") == status]
+    if priority: items = [x for x in items if x.get("priority") == priority]
+    if query: items = [x for x in items if query in x.get("title", "").lower() or query in x.get("description", "").lower() or query in " ".join(x.get("tags", [])).lower()]
+    import base64
+    token = result.get("LastEvaluatedKey")
+    return response(200, {"tasks": items, "count": len(items), "nextToken": base64.urlsafe_b64encode(json.dumps(token).encode()).decode() if token else None})
 
-          def get_tasks(event):
-              query_params = event.get("queryStringParameters") or {}
-              user_id = query_params.get("userId")
 
-              if not user_id:
-                  return build_response(400, {"error": "Query parameter 'userId' is required"})
+def update_task(event, uid):
+    data = parse_body(event)
+    task_id = str(data.pop("taskId", ""))
+    if not task_id: raise ValueError("taskId is required")
+    validate(data, partial=True)
+    allowed = {"title", "description", "status", "priority", "dueDate", "tags"}
+    changes = {k: v for k, v in data.items() if k in allowed}
+    if not changes: raise ValueError("No supported fields to update")
+    names, values, expressions = {"#updated": "updatedAt"}, {":updated": datetime.now(timezone.utc).isoformat()}, ["#updated = :updated"]
+    for i, (field, value) in enumerate(changes.items()):
+        names[f"#f{i}"] = field
+        values[f":v{i}"] = value.strip() if field in {"title", "description"} and isinstance(value, str) else value
+        expressions.append(f"#f{i} = :v{i}")
+    try:
+        result = table.update_item(Key=task_key(uid, task_id), UpdateExpression="SET " + ", ".join(expressions), ExpressionAttributeNames=names, ExpressionAttributeValues=values, ConditionExpression="attribute_exists(taskId)", ReturnValues="ALL_NEW")
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException": return response(404, {"error": "Task not found"})
+        raise
+    return response(200, {"task": result["Attributes"]})
 
-              response = table.query(
-                  KeyConditionExpression=Key("userId").eq(user_id)
-              )
 
-              items = response.get("Items", [])
-              logger.info("Retrieved %d tasks for user %s", len(items), user_id)
-              return build_response(200, {"userId": user_id, "tasks": items, "count": len(items)})
+def delete_task(event, uid):
+    task_id = str(parse_body(event).get("taskId", ""))
+    if not task_id: raise ValueError("taskId is required")
+    try:
+        table.delete_item(Key=task_key(uid, task_id), ConditionExpression="attribute_exists(taskId)")
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException": return response(404, {"error": "Task not found"})
+        raise
+    return response(204)
 
-          def update_task(event):
-              body = json.loads(event.get("body", "{}"))
-              user_id = body.get("userId")
-              task_id = body.get("taskId")
-              title = body.get("title")
-              description = body.get("description")
-              status = body.get("status")
-              due_date = body.get("dueDate")
 
-              if not user_id or not task_id:
-                  return build_response(400, {"error": "Missing required fields: userId or taskId"})
+def ai_task(event):
+    data = parse_body(event)
+    action, context = data.get("action"), data.get("context") or data.get("task") or {}
+    if action not in {"breakdown", "summarize", "rewrite", "daily-plan"}: raise ValueError("Unsupported AI action")
+    if len(json.dumps(data)) > 18000: raise ValueError("AI request is too large")
+    model = os.getenv("BEDROCK_MODEL_ID")
+    if not model: return response(503, {"error": "AI is not configured for this environment"})
+    prompts = {"breakdown": "Break this task into a concise ordered checklist.", "summarize": "Summarize this task in three concise bullets: goal, context, next action.", "rewrite": "Rewrite this task to be clearer and more actionable. Return JSON with title and description.", "daily-plan": "Create a realistic focus plan from these tasks. Prioritize urgency, importance and due dates. Explain recommendations briefly."}
+    prompt = prompts[action] + "\nContext:\n" + json.dumps(context, ensure_ascii=False)
+    if action == "daily-plan": prompt += "\nOnly recommend actions; do not claim that any data was changed."
+    result = boto3.client("bedrock-runtime").converse(modelId=model, messages=[{"role": "user", "content": [{"text": prompt}]}], inferenceConfig={"maxTokens": 900, "temperature": 0.2})
+    text = result["output"]["message"]["content"][0]["text"]
+    return response(200, {"action": action, "suggestion": text, "requiresConfirmation": action in {"breakdown", "rewrite"}})
 
-              now = datetime.now(timezone.utc).isoformat()
-              update_expression = "SET updatedAt = :u"
-              expression_attribute_values = {":u": now}
-              expression_attribute_names = {}
 
-              if title:
-                  update_expression += ", #t = :t"
-                  expression_attribute_values[":t"] = title
-                  expression_attribute_names["#t"] = "title"
-              if description is not None:
-                  update_expression += ", #d = :d"
-                  expression_attribute_values[":d"] = description
-                  expression_attribute_names["#d"] = "description"
-              if status:
-                  update_expression += ", #s = :s"
-                  expression_attribute_values[":s"] = status
-                  expression_attribute_names["#s"] = "status"
-              if due_date is not None:
-                  update_expression += ", #dueDate = :dd"
-                  expression_attribute_values[":dd"] = due_date
-                  expression_attribute_names["#dueDate"] = "dueDate"
-
-              kwargs = {
-                  "Key": {"userId": user_id, "taskId": task_id},
-                  "UpdateExpression": update_expression,
-                  "ExpressionAttributeValues": expression_attribute_values,
-                  "ReturnValues": "ALL_NEW"
-              }
-
-              if expression_attribute_names:
-                  kwargs["ExpressionAttributeNames"] = expression_attribute_names
-
-              response = table.update_item(**kwargs)
-              logger.info("Updated task %s for user %s", task_id, user_id)
-              return build_response(200, {"message": "Task updated successfully", "task": response.get("Attributes")})
-
-          def delete_task(event):
-              body = json.loads(event.get("body", "{}"))
-              user_id = body.get("userId")
-              task_id = body.get("taskId")
-
-              if not user_id or not task_id:
-                  return build_response(400, {"error": "Missing required fields: userId or taskId"})
-
-              table.delete_item(
-                  Key={
-                      "userId": user_id,
-                      "taskId": task_id
-                  }
-              )
-
-              logger.info("Deleted task %s for user %s", task_id, user_id)
-              return build_response(200, {"message": f"Task {task_id} deleted successfully"})
-      Tags:
-        - Key: Project
-          Value: TaskForgeAI
-        - Key: Environment
-          Value: Production
-
-# =========================================================================
-# STACK OUTPUTS
-# =========================================================================
-Outputs:
-  DynamoDBTableName:
-    Description: "DynamoDB Table Name for Task management"
-    Value: !Ref TaskForgeTasksTable
-    Export:
-      Name: TaskForgeAI-TableName
-
-  LambdaExecutionRoleArn:
-    Description: "ARN of the IAM Execution Role for Lambda functions"
-    Value: !GetAtt LambdaExecutionRole.Arn
-    Export:
-      Name: TaskForgeAI-LambdaRoleArn
-
-  LambdaFunctionArn:
-    Description: "ARN of the Task API Lambda Function"
-    Value: !GetAtt TaskApiLambdaFunction.Arn
-    Export:
-      Name: TaskForgeAI-LambdaArn
+def lambda_handler(event, context):
+    method, path = event.get("httpMethod", "").upper(), event.get("resource") or event.get("path", "")
+    try:
+        uid = uid_from(event)
+        if path.endswith("/ai"): return ai_task(event)
+        if method == "GET": return list_tasks(event, uid)
+        if method == "POST": return create_task(event, uid)
+        if method == "PUT": return update_task(event, uid)
+        if method == "DELETE": return delete_task(event, uid)
+        return response(405, {"error": "Method not allowed"})
+    except PermissionError as exc: return response(401, {"error": str(exc)})
+    except ValueError as exc: return response(400, {"error": str(exc)})
+    except ClientError:
+        logger.exception("AWS operation failed")
+        return response(500, {"error": "Service operation failed"})
+    except Exception:
+        logger.exception("Unhandled request failure")
+        return response(500, {"error": "Internal server error"})

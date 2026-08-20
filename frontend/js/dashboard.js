@@ -1,96 +1,43 @@
-﻿import { isAuthenticated, getCurrentUsername, signOut } from './auth.js';
-import { apiRequest } from './api.js';
+import { isAuthenticated, getCurrentUsername, signOut } from './auth.js';
+import { apiRequest, taskQuery } from './api.js';
 import { API_CONFIG } from './config.js';
 
-if (!isAuthenticated()) {
-  window.location.href = 'login.html';
+if (!isAuthenticated()) location.href = 'login.html';
+let tasks = [], editingId = null, searchTimer;
+const $ = id => document.getElementById(id);
+const escape = value => String(value ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
+const toast = text => { $('toast').textContent = text; $('toast').hidden = false; setTimeout(() => $('toast').hidden = true, 2600); };
+const error = text => { $('error-banner').textContent = text; $('error-banner').hidden = false; setTimeout(() => $('error-banner').hidden = true, 5000); };
+const dueText = date => { if (!date) return 'No due date'; const d = new Date(date), now = new Date(); const overdue = d < now; return `${overdue ? 'Overdue · ' : ''}${d.toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'})}`; };
+function render() {
+  const list = $('task-list'); $('task-count').textContent = `${tasks.length} loaded task${tasks.length === 1 ? '' : 's'}`;
+  if (!tasks.length) { list.innerHTML = '<li class="empty"><strong>No tasks match this view.</strong>Create a task or clear your filters to keep moving.</li>'; return; }
+  list.innerHTML = tasks.map(t => `<li class="task-row"><button class="check ${t.status === 'DONE' ? 'done' : ''}" data-complete="${escape(t.rawTaskId)}" aria-label="${t.status === 'DONE' ? 'Reopen' : 'Complete'} task">${t.status === 'DONE' ? '✓' : ''}</button><button class="task-content" data-edit="${escape(t.rawTaskId)}" style="border:0;background:none;color:inherit;text-align:left;padding:0"><div class="task-title ${t.status === 'DONE' ? 'done' : ''}">${escape(t.title)}</div><div class="task-meta"><span class="badge status">${escape((t.status || 'TODO').replace('_',' '))}</span><span class="badge priority-${String(t.priority || 'MEDIUM').toLowerCase()}">${escape(t.priority || 'MEDIUM')}</span><span>${escape(dueText(t.dueDate))}</span></div></button><div class="row-actions"><button class="icon-btn" data-edit="${escape(t.rawTaskId)}" aria-label="Edit task">Edit</button></div></li>`).join('');
+  list.querySelectorAll('[data-complete]').forEach(btn => btn.addEventListener('click', () => toggleTask(btn.dataset.complete)));
+  list.querySelectorAll('[data-edit]').forEach(btn => btn.addEventListener('click', () => openModal(btn.dataset.edit)));
 }
-
+function renderStats() { const now = Date.now(); $('stat-active').textContent = tasks.filter(t => t.status !== 'DONE').length; $('stat-done').textContent = tasks.filter(t => t.status === 'DONE').length; $('stat-high').textContent = tasks.filter(t => ['HIGH','URGENT'].includes(t.priority) && t.status !== 'DONE').length; $('stat-overdue').textContent = tasks.filter(t => t.dueDate && new Date(t.dueDate).getTime() < now && t.status !== 'DONE').length; }
+function renderAiSelect() { const select = $('ai-task-select'); select.innerHTML = '<option value="">Choose a task…</option>' + tasks.filter(t => t.status !== 'DONE').map(t => `<option value="${escape(t.rawTaskId)}">${escape(t.title)}</option>`).join(''); }
+async function loadTasks() { try { const params = { q: $('search').value.trim(), status: $('status-filter').value, priority: $('priority-filter').value }; const result = await apiRequest(taskQuery(params)); tasks = result?.tasks || []; render(); renderStats(); renderAiSelect(); } catch (e) { error(e.message); } }
+function openModal(id = null) { editingId = id; const t = tasks.find(x => x.rawTaskId === id); $('modal-title').textContent = t ? 'Edit task' : 'New task'; $('save-task').textContent = t ? 'Save changes' : 'Create task'; $('delete-modal').hidden = !t; $('task-title').value = t?.title || ''; $('task-description').value = t?.description || ''; $('task-status').value = t?.status || 'TODO'; $('task-priority').value = t?.priority || 'MEDIUM'; $('task-due').value = t?.dueDate ? new Date(t.dueDate).toISOString().slice(0,16) : ''; $('modal-error').hidden = true; $('task-modal').hidden = false; setTimeout(() => $('task-title').focus(), 30); }
+function closeModal() { $('task-modal').hidden = true; editingId = null; }
+async function saveTask(e) { e.preventDefault(); const body = { title: $('task-title').value.trim(), description: $('task-description').value.trim(), status: $('task-status').value, priority: $('task-priority').value, dueDate: $('task-due').value ? new Date($('task-due').value).toISOString() : null }; if (!body.title) return; $('save-task').disabled = true; try { if (editingId) { body.taskId = editingId; await apiRequest(API_CONFIG.endpoints.tasks, { method:'PUT', body:JSON.stringify(body) }); toast('Task updated'); } else { await apiRequest(API_CONFIG.endpoints.tasks, { method:'POST', body:JSON.stringify(body) }); toast('Task created'); } closeModal(); await loadTasks(); } catch (e) { $('modal-error').textContent = e.message; $('modal-error').hidden = false; } finally { $('save-task').disabled = false; } }
+async function toggleTask(id) { const t = tasks.find(x => x.rawTaskId === id); if (!t) return; try { await apiRequest(API_CONFIG.endpoints.tasks, { method:'PUT', body:JSON.stringify({ taskId:id, status:t.status === 'DONE' ? 'TODO' : 'DONE' }) }); await loadTasks(); } catch(e) { error(e.message); } }
+async function deleteTask() { if (!editingId || !confirm('Delete this task permanently?')) return; try { await apiRequest(API_CONFIG.endpoints.tasks, { method:'DELETE', body:JSON.stringify({taskId:editingId}) }); closeModal(); toast('Task deleted'); await loadTasks(); } catch(e) { error(e.message); } }
+async function runAi(action) { const selected = $('ai-task-select').value; const context = selected ? tasks.find(t => t.rawTaskId === selected) : tasks; if (!selected && action !== 'daily-plan') return toast('Choose a task first'); const output = $('ai-output'); output.textContent = 'AI is thinking…'; try { const result = await apiRequest(API_CONFIG.endpoints.ai, { method:'POST', body:JSON.stringify({ action, context }) }); output.textContent = result.suggestion || 'No suggestion returned.'; } catch(e) { output.textContent = e.message; } }
+function openCommand() { $('command-modal').hidden = false; $('command-input').value = ''; $('command-input').focus(); }
+function closeCommand() { $('command-modal').hidden = true; }
+function command(action) { closeCommand(); if (action === 'new') openModal(); if (action === 'focus') runAi('daily-plan'); if (action === 'search') $('search').focus(); if (action === 'signout') $('logout-button').click(); }
 document.addEventListener('DOMContentLoaded', () => {
-  const userLabel = document.getElementById('user-label');
-  if (userLabel) userLabel.textContent = getCurrentUsername() || 'Authenticated User';
-
-  document.getElementById('logout-button')?.addEventListener('click', async () => {
-    await signOut();
-    window.location.href = 'login.html';
-  });
-
+  const username = getCurrentUsername() || 'there'; $('user-name').textContent = username.split('@')[0];
+  $('logout-button').onclick = async () => { await signOut(); location.href = 'login.html'; };
+  $('new-task-button').onclick = () => openModal(); $('close-modal').onclick = closeModal; $('cancel-modal').onclick = closeModal; $('delete-modal').onclick = deleteTask; $('task-form').onsubmit = saveTask;
+  $('command-button').onclick = openCommand; $('shortcut-button').onclick = openCommand; $('command-modal').addEventListener('click', e => { if (e.target === $('command-modal')) closeCommand(); }); $('task-modal').addEventListener('click', e => { if (e.target === $('task-modal')) closeModal(); });
+  $('command-list').querySelectorAll('[data-command]').forEach(b => b.onclick = () => command(b.dataset.command));
+  $('command-input').addEventListener('input', () => { const q = $('command-input').value.toLowerCase(); $('command-list').querySelectorAll('[data-command]').forEach(b => b.hidden = !b.textContent.toLowerCase().includes(q)); });
+  $('menu-button').onclick = () => $('sidebar').classList.toggle('open'); document.querySelectorAll('.nav-item[href]').forEach(a => a.onclick = () => $('sidebar').classList.remove('open'));
+  $('search').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadTasks, 300); }; $('status-filter').onchange = loadTasks; $('priority-filter').onchange = loadTasks;
+  document.querySelectorAll('[data-ai]').forEach(b => b.onclick = () => runAi(b.dataset.ai));
+  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCommand(); } if (e.key === 'Escape') { closeModal(); closeCommand(); } if (e.key.toLowerCase() === 'c' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) openModal(); if (e.key === '/' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) { e.preventDefault(); $('search').focus(); } });
   loadTasks();
-
-  document.getElementById('task-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = document.getElementById('task-input');
-    const title = input.value.trim();
-    if (!title) return;
-
-    try {
-      await apiRequest(API_CONFIG.endpoints.tasks, {
-        method: 'POST',
-        body: JSON.stringify({ title, completed: false }),
-      });
-      input.value = '';
-      loadTasks();
-    } catch (err) {
-      showError(err.message);
-    }
-  });
 });
-
-async function loadTasks() {
-  const listEl = document.getElementById('task-list');
-  const emptyEl = document.getElementById('empty-state');
-  const countEl = document.getElementById('task-count');
-  if (!listEl) return;
-
-  listEl.innerHTML = '<li style="text-align:center; color:var(--text-muted); padding:1rem;">Loading tasks...</li>';
-
-  try {
-    const tasks = await apiRequest(API_CONFIG.endpoints.tasks);
-    listEl.innerHTML = '';
-
-    if (!tasks || tasks.length === 0) {
-      emptyEl.hidden = false;
-      countEl.textContent = '0 tasks';
-      return;
-    }
-
-    emptyEl.hidden = true;
-    countEl.textContent = \\ task\\;
-
-    tasks.forEach((task) => {
-      const li = document.createElement('li');
-      li.className = \	ask-card \\;
-      li.innerHTML = \
-        <span class="task-title">\</span>
-        <button class="task-delete" title="Delete task">&times;</button>
-      \;
-
-      li.querySelector('.task-delete').addEventListener('click', async () => {
-        try {
-          await apiRequest(\\/\\, { method: 'DELETE' });
-          loadTasks();
-        } catch (err) {
-          showError(err.message);
-        }
-      });
-
-      listEl.appendChild(li);
-    });
-  } catch (err) {
-    showError(err.message);
-  }
-}
-
-function showError(msg) {
-  const banner = document.getElementById('error-banner');
-  if (!banner) return;
-  banner.textContent = msg;
-  banner.hidden = false;
-  setTimeout(() => { banner.hidden = true; }, 5000);
-}
-
-function escapeHtml(str) {
-  return str.replace(/[&<>'"]/g, 
-    tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag)
-  );
-}

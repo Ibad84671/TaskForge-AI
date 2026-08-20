@@ -1,0 +1,2 @@
+param([string]$StackName='TaskForgeAI-dev',[string]$Region='eu-north-1')
+$ErrorActionPreference='Stop'; Write-Host "Deleting $StackName in $Region"; $confirm=Read-Host 'Type DELETE to continue'; if($confirm -ne 'DELETE'){Write-Host 'Cancelled.'; exit 1}; aws cloudformation delete-stack --stack-name $StackName --region $Region; aws cloudformation wait stack-delete-complete --stack-name $StackName --region $Region; Write-Host 'Stack deleted.'

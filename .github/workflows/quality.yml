@@ -1,0 +1,25 @@
+name: quality
+on:
+  push:
+    branches: [master, 'upgrade/**']
+  pull_request:
+    branches: [master]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: aws-actions/setup-sam@v2
+      - name: Compile Python
+        run: python -m py_compile lambda/task-api/lambda_function.py
+      - name: Validate SAM template
+        run: sam validate --template-file cloudformation/template.yaml
+      - name: Scan repository for committed credential patterns
+        shell: bash
+        run: |
+          ! grep -RInE 'AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' --exclude-dir=.git .
+      - name: Check frontend placeholders are intentional
+        run: grep -q '__API_BASE_URL__' frontend/js/config.js
