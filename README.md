@@ -184,13 +184,15 @@ See [`SECURITY.md`](SECURITY.md) for the security checklist and credential-handl
 
 ## Testing
 
-Run:
+Run the repository contract checks and validate the deployment template:
 
 ```bash
 python -m unittest discover -s tests -v
 python -m py_compile lambda/task-api/lambda_function.py
 sam validate --template-file cloudformation/template.yaml
 ```
+
+The current Python test suite checks source-level security and API contract invariants. It is not a substitute for live AWS integration tests or browser end-to-end tests.
 
 CI runs these checks on pushes and pull requests targeting `master`.
 
