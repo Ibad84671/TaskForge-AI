@@ -4,6 +4,9 @@ on:
     branches: [master, 'upgrade/**']
   pull_request:
     branches: [master]
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
