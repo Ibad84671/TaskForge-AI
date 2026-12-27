@@ -1,5 +1,7 @@
 # TaskForge AI: Serverless Task Management with Amazon Bedrock
 
+[![Quality checks](https://github.com/Ibad84671/TaskForge-AI/actions/workflows/quality.yml/badge.svg)](https://github.com/Ibad84671/TaskForge-AI/actions/workflows/quality.yml)
+
 > **Intelligent serverless task management, powered by AWS and optional generative AI.**
 
 TaskForge AI is a focused productivity workspace for creating, organizing, prioritizing and completing work. The product stays deliberately task-first: AI is an assistive layer, not a chatbot bolted onto a task list.
