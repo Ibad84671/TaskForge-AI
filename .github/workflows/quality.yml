@@ -16,7 +16,7 @@ jobs:
       - name: Compile Python
         run: python -m py_compile lambda/task-api/lambda_function.py
       - name: Validate SAM template
-        run: sam validate --template-file cloudformation/template.yaml
+        run: sam validate --template-file cloudformation/template.yaml --region us-east-1
       - name: Scan repository for committed credential patterns
         shell: bash
         run: |
