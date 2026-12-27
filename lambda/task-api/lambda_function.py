@@ -50,6 +50,12 @@ def validate(data, partial=False):
             datetime.fromisoformat(str(data["dueDate"]).replace("Z", "+00:00"))
         except ValueError as exc:
             raise ValueError("dueDate must be ISO-8601") from exc
+    if "tags" in data:
+        tags = data["tags"]
+        if not isinstance(tags, list) or len(tags) > 20:
+            raise ValueError("tags must be a list of at most 20 items")
+        if any(not isinstance(tag, str) or not tag.strip() or len(tag) > 50 for tag in tags):
+            raise ValueError("each tag must be a non-empty string of at most 50 characters")
 
 
 def create_task(event, uid):
