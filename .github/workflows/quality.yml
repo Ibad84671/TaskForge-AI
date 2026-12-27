@@ -15,6 +15,8 @@ jobs:
       - uses: aws-actions/setup-sam@v2
       - name: Compile Python
         run: python -m py_compile lambda/task-api/lambda_function.py
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
       - name: Validate SAM template
         run: sam validate --template-file cloudformation/template.yaml --region us-east-1
       - name: Scan repository for committed credential patterns
