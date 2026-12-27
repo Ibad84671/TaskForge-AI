@@ -1,4 +1,4 @@
-# 🤖 TaskForge AI
+# TaskForge AI: Serverless Task Management with Amazon Bedrock
 
 > **Intelligent serverless task management, powered by AWS and optional generative AI.**
 
