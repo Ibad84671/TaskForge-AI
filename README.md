@@ -2,15 +2,13 @@
 
 [![Quality checks](https://github.com/Ibad84671/TaskForge-AI/actions/workflows/quality.yml/badge.svg)](https://github.com/Ibad84671/TaskForge-AI/actions/workflows/quality.yml)
 
-> **Intelligent serverless task management, powered by AWS and optional generative AI.**
+TaskForge AI is a serverless task-management application built with AWS SAM. It supports authenticated task workflows, search and filtering, and optional Amazon Bedrock assistance for planning and rewriting.
 
-TaskForge AI is a focused productivity workspace for creating, organizing, prioritizing and completing work. The product stays deliberately task-first: AI is an assistive layer, not a chatbot bolted onto a task list.
+## Implemented capabilities
 
-## What changed
+The application includes:
 
-This repository has been upgraded from a fragile CRUD prototype into a cohesive serverless product with:
-
-- Premium responsive workspace UI with design tokens and reusable interaction patterns
+- Responsive workspace interface with shared design tokens and reusable components
 - Task lifecycle: create, edit, complete/reopen, delete, status, priority, due date and description
 - Search and server-side filtering
 - Cognito authentication with protected API routes
